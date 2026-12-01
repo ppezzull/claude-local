@@ -63,10 +63,14 @@ BIN="$HOME/.local/bin/claude"
 CFG="$HOME/.claude-$CFG_NAME"
 mkdir -p "$CFG"
 
-python3 - "$CFG" <<'PY' || exit 1
+python3 - "$CFG" "${MODEL:-haiku}" <<'PY' || exit 1
 import json, os, sys
-cfg = sys.argv[1]
+cfg, want = sys.argv[1], sys.argv[2]
 main = os.path.expanduser("~/.claude")
+# Un id fuori da questi (deepseek-r1-32b, opus[1m]) sostituisce il menu
+# Opus/Sonnet/Haiku con quel nome. Il profilo principale della macchina
+# non deve poterlo copiare dentro.
+ALIASES = {"opus", "sonnet", "haiku", "default"}
 DROP = {"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"}
 def write(path, data, mode):
@@ -79,8 +83,13 @@ for name in ("settings.json", "settings.local.json"):
         d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
     if "enabledPlugins" in d:
         d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
-    if os.path.exists(dst):
-        d["model"] = json.load(open(dst)).get("model", d.get("model"))
+    saved = json.load(open(dst)).get("model") if os.path.exists(dst) else None
+    if saved in ALIASES:
+        d["model"] = saved
+    elif name == "settings.json":
+        d["model"] = want if want in ALIASES else "haiku"
+    else:
+        d.pop("model", None)
     d["skillListingBudgetFraction"] = 0.03
     write(dst, d, os.stat(src).st_mode & 0o777)
 mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
