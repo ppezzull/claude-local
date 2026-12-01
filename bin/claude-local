@@ -30,6 +30,8 @@ PROFILE=crafthost
 if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
   PROFILE="$1"
   shift
+elif [ -f "$HOME/.config/claude-local/default" ]; then
+  PROFILE=$(tr -d '[:space:]' < "$HOME/.config/claude-local/default")
 fi
 [ -f "$ROOT/profiles/$PROFILE" ] || usage
 # shellcheck disable=SC1090
@@ -114,6 +116,12 @@ case "$AUTH" in
   keychain:*)
     token_expr='"$key"'
     auth_prefix="key=\$(security find-generic-password -s $(printf %q "${AUTH#keychain:}") -a \"\$USER\" -w 2>/dev/null); "
+    ;;
+  file:*)
+    token_path="${AUTH#file:}"
+    token_path="${token_path/#\~/$HOME}"
+    token_expr='"$key"'
+    auth_prefix="key=\$(cat $(printf %q "$token_path") 2>/dev/null); "
     ;;
   *)
     token_expr=$(printf %q "$AUTH")

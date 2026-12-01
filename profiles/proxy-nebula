@@ -1,0 +1,12 @@
+# Stesso proxy e stessa chiave di profiles/crafthost. URL Tailscale di
+# crafthost, dove gira langfuse-proxy. La chiave sta in
+# ~/.config/claude-local/proxy-token (600), mai in questo file.
+CFG_NAME=local
+SESSION=a-local
+BASE_URL=http://100.114.143.24:8000
+AUTH=file:~/.config/claude-local/proxy-token
+OPUS=claude-opus-4-5
+SONNET=claude-sonnet-4-5
+HAIKU=claude-haiku-4-5
+LIGHT=Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents
+SIMPLE=1

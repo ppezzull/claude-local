@@ -17,7 +17,13 @@ models. `claude-local <name>` picks it up. Nothing else to register.
 | `CFG_NAME` | Config dir `~/.claude-<name>`. Transcripts stay per profile. |
 | `SESSION` | tmux prefix, `a-mac` or `a-local`. |
 | `BASE_URL` | Anthropic-compatible endpoint. |
-| `AUTH` | `ollama`, or `keychain:<service>`. The token is never in the file. |
+| `AUTH` | `ollama`, `keychain:<service>`, or `file:<path>`. The token is never in the file. |
+
+`proxy-local` and `proxy-nebula` are the Langfuse proxy with the same key as
+`crafthost`. Only the URL changes: `127.0.0.1:8000` on crafthost,
+`100.114.143.24:8000` from nebula. A machine whose
+`~/.config/claude-local/default` names a profile uses that profile when
+`claude-local` is started with no name.
 | `OPUS` `SONNET` `HAIKU` | Model ids for the three Claude slots. |
 | `ALIASES` | Optional Ollama aliases: `name\|base\|num_ctx`, space-separated. |
 | `LIGHT` | Comma-separated tools to drop. The crafthost 14B models need this. |
