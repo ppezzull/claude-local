@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# claude-local [profilo] [argomenti di claude...]
+# Un launcher, tanti profili in profiles/. Senza nome parte crafthost,
+# così il comando che esisteva già non cambia. claude-mac è "claude-local mac".
+# Standalone, non funzione zsh: gli env si perdono nel wrap tmux di claude()
+# (2026-11-24).
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd "$(dirname "$SOURCE")/.." && pwd)"
+
+usage() {
+  echo "uso: claude-local [profilo] [argomenti di claude...]" >&2
+  echo "     claude-local --list" >&2
+  echo "profili: $(ls "$ROOT/profiles" | tr '\n' ' ')" >&2
+  exit 2
+}
+
+if [ "${1:-}" = "--list" ]; then
+  ls "$ROOT/profiles"
+  exit 0
+fi
+
+PROFILE=crafthost
+if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+  PROFILE="$1"
+  shift
+fi
+[ -f "$ROOT/profiles/$PROFILE" ] || usage
+# shellcheck disable=SC1090
+source "$ROOT/profiles/$PROFILE"
+: "${CFG_NAME:?}" "${SESSION:?}" "${BASE_URL:?}" "${AUTH:?}" "${OPUS:?}" "${SONNET:?}" "${HAIKU:?}"
+
+if [ "${1:-}" = "--check" ]; then
+  echo "profile=$PROFILE cfg=$HOME/.claude-$CFG_NAME session=$SESSION"
+  echo "base=$BASE_URL auth=${AUTH%%:*} opus=$OPUS sonnet=$SONNET haiku=$HAIKU"
+  echo "light=${LIGHT:-} simple=${SIMPLE:-} aliases=${ALIASES:-}"
+  exit 0
+fi
+
+ensure_alias() {
+  local name="$1" base="$2" ctx="$3"
+  ollama show "$name" >/dev/null 2>&1 && return 0
+  ollama show "$base" >/dev/null 2>&1 || { echo "manca $base: ollama pull $base" >&2; exit 1; }
+  ollama create "$name" -f - <<EOF
+FROM $base
+PARAMETER num_ctx $ctx
+EOF
+}
+for spec in ${ALIASES:-}; do
+  IFS='|' read -r name base ctx <<<"$spec"
+  ensure_alias "$name" "$base" "$ctx"
+done
+
+BIN="$HOME/.local/bin/claude"
+CFG="$HOME/.claude-$CFG_NAME"
+mkdir -p "$CFG"
+
+python3 - "$CFG" <<'PY' || exit 1
+import json, os, sys
+cfg = sys.argv[1]
+main = os.path.expanduser("~/.claude")
+DROP = {"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"}
+def write(path, data, mode):
+    with open(path + ".tmp", "w") as f: json.dump(data, f, indent=2); f.write("\n")
+    os.chmod(path + ".tmp", mode); os.replace(path + ".tmp", path)
+for name in ("settings.json", "settings.local.json"):
+    src, dst = os.path.join(main, name), os.path.join(cfg, name)
+    d = json.load(open(src))
+    if "env" in d:
+        d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
+    if "enabledPlugins" in d:
+        d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
+    if os.path.exists(dst):
+        d["model"] = json.load(open(dst)).get("model", d.get("model"))
+    d["skillListingBudgetFraction"] = 0.03
+    write(dst, d, os.stat(src).st_mode & 0o777)
+mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
+state = os.path.join(cfg, ".claude.json")
+if os.path.exists(state):
+    d = json.load(open(state))
+    if d.get("mcpServers") != mcp:
+        d["mcpServers"] = mcp; write(state, d, 0o600)
+PY
+
+for d in CLAUDE.md skills plugins; do
+  [ -e "$CFG/$d" ] || ln -s "$HOME/.claude/$d" "$CFG/$d"
+done
+# -e è falso su un symlink spezzato: al secondo avvio, prima che Claude
+# scriva .claude.json, un ln secco abortiva.
+if [ ! -e "$CFG.json" ] && [ ! -L "$CFG.json" ]; then
+  ln -s "$CFG/.claude.json" "$CFG.json"
+fi
+
+if [ "$PWD" = "$HOME" ]; then
+  mkdir -p "$CFG/workspace"
+  cd "$CFG/workspace"
+fi
+
+args=$(printf ' %q' "$@")
+[ -n "${LIGHT:-}" ] && args=" --disallowedTools $(printf %q "$LIGHT")$args"
+simple=""
+[ "${SIMPLE:-}" = 1 ] && simple=" CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1"
+clear_key=""
+[ "${CLEAR_API_KEY:-}" = 1 ] && clear_key=" ANTHROPIC_API_KEY="
+
+case "$AUTH" in
+  keychain:*)
+    token_expr='"$key"'
+    auth_prefix="key=\$(security find-generic-password -s $(printf %q "${AUTH#keychain:}") -a \"\$USER\" -w 2>/dev/null); "
+    ;;
+  *)
+    token_expr=$(printf %q "$AUTH")
+    auth_prefix=""
+    ;;
+esac
+
+cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
+  ANTHROPIC_BASE_URL=$(printf %q "$BASE_URL") \
+  ANTHROPIC_AUTH_TOKEN=$token_expr \
+  ANTHROPIC_DEFAULT_OPUS_MODEL=$(printf %q "$OPUS") \
+  ANTHROPIC_DEFAULT_SONNET_MODEL=$(printf %q "$SONNET") \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL=$(printf %q "$HAIKU") \
+  GLM_HUD_NO_USAGE=1$simple$clear_key \
+  $(printf %q "$BIN")$args"
+
+BASE="$SESSION-$(basename "$PWD")"
+if [ -n "${TMUX:-}" ]; then
+  tmux new -d -A -s "$BASE" -c "$PWD" "$cmd"
+  if [ -n "${TMUX_PANE:-}" ]; then
+    tmux switch-client -c "$TMUX_PANE" -t "$BASE"
+  fi
+else
+  tmux new -A -s "$BASE" -c "$PWD" "$cmd"
+fi

@@ -1,0 +1,12 @@
+# Claude Code sul proxy crafthost. opus/sonnet/haiku sono i nomi che il
+# proxy rimappa (coder14b, thinker14b, qwen3.5:9b-q4km). Il token sta nel
+# portachiavi, servizio claude-local-proxy. Mai il valore qui.
+CFG_NAME=local
+SESSION=a-local
+BASE_URL=https://openai.craftshost.com
+AUTH=keychain:claude-local-proxy
+OPUS=claude-opus-4-5
+SONNET=claude-sonnet-4-5
+HAIKU=claude-haiku-4-5
+LIGHT=Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents
+SIMPLE=1
