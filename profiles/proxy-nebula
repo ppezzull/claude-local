@@ -3,7 +3,7 @@
 # ~/.config/claude-local/proxy-token (600), mai in questo file.
 CFG_NAME=local
 SESSION=a-local
-BASE_URL=http://100.114.143.24:8000
+BASE_URL=http://100.114.143.23:8000
 AUTH=file:~/.config/claude-local/proxy-token
 OPUS=claude-opus-4-5
 SONNET=claude-sonnet-4-5
