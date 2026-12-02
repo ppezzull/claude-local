@@ -151,11 +151,16 @@ BASE="$SESSION-$(basename "$PWD")"
 if [ -n "${TMUX:-}" ]; then
   # An existing session takes the attach path. There -d detaches other
   # clients, and attaching from inside tmux stops with
-  # "sessions should be nested with care".
+  # "sessions should be nested with care". Switching to the session we
+  # are already in does not start anything, so open a window instead.
   if ! tmux has-session -t "$BASE" 2>/dev/null; then
     tmux new -d -s "$BASE" -c "$PWD" "$cmd"
+    tmux switch-client -t "$BASE"
+  elif [ "$(tmux display-message -p '#{session_name}')" = "$BASE" ]; then
+    tmux new-window -c "$PWD" "$cmd"
+  else
+    tmux switch-client -t "$BASE"
   fi
-  tmux switch-client -t "$BASE"
 else
   tmux new -A -s "$BASE" -c "$PWD" "$cmd"
 fi
