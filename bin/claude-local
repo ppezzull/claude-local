@@ -149,10 +149,13 @@ cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
 
 BASE="$SESSION-$(basename "$PWD")"
 if [ -n "${TMUX:-}" ]; then
-  tmux new -d -A -s "$BASE" -c "$PWD" "$cmd"
-  if [ -n "${TMUX_PANE:-}" ]; then
-    tmux switch-client -c "$TMUX_PANE" -t "$BASE"
+  # An existing session takes the attach path. There -d detaches other
+  # clients, and attaching from inside tmux stops with
+  # "sessions should be nested with care".
+  if ! tmux has-session -t "$BASE" 2>/dev/null; then
+    tmux new -d -s "$BASE" -c "$PWD" "$cmd"
   fi
+  tmux switch-client -t "$BASE"
 else
   tmux new -A -s "$BASE" -c "$PWD" "$cmd"
 fi
