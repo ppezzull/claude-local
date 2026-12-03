@@ -11,3 +11,4 @@ HAIKU=claude-haiku-4-5
 MODEL=haiku
 LIGHT=Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents
 SIMPLE=1
+CLAUDE_MD=local.md

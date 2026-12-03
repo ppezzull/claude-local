@@ -113,6 +113,9 @@ if d.get("mcpServers") != mcp:
     write(state, d, 0o600)
 PY
 
+# Un 9B si perde con il CLAUDE.md globale (~2k token): i profili locali ne
+# puntano uno ridotto.
+[ -n "${CLAUDE_MD:-}" ] && ln -sfn "$ROOT/claude-md/$CLAUDE_MD" "$CFG/CLAUDE.md"
 for d in CLAUDE.md skills plugins; do
   [ -e "$CFG/$d" ] || ln -s "$HOME/.claude/$d" "$CFG/$d"
 done
@@ -144,6 +147,15 @@ case "$BASE_URL" in
   *z.ai*|*bigmodel*) hud_usage= ;;
 esac
 
+# Sessione e nome per raggruppare le tracce in Langfuse (il proxy legge gli
+# header X-Langfuse-*). Non sul GLM: z.ai non deve riceverli.
+trace_env=""
+if [ -n "$hud_usage" ]; then
+  sid=$(printf '%s-%s-%s' "$SESSION" "$(basename "$PWD")" "$(date +%Y%m%d-%H%M%S)" | tr -c 'A-Za-z0-9._\n-' '_')
+  headers=$(printf 'X-Langfuse-Session-Id: %s\nX-Langfuse-Trace-Name: claude-code\nX-Langfuse-Tags: %s' "$sid" "$PROFILE")
+  trace_env=" ANTHROPIC_CUSTOM_HEADERS=$(printf %q "$headers")"
+fi
+
 case "$AUTH" in
   keychain:*)
     token_expr='"$key"'
@@ -167,7 +179,7 @@ cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
   ANTHROPIC_DEFAULT_OPUS_MODEL=$(printf %q "$OPUS") \
   ANTHROPIC_DEFAULT_SONNET_MODEL=$(printf %q "$SONNET") \
   ANTHROPIC_DEFAULT_HAIKU_MODEL=$(printf %q "$HAIKU") \
-  ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env \
+  ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env$trace_env \
   $(printf %q "$BIN")$args"
 
 # -p is one task that must exit. tmux would attach a session and Roma would

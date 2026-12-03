@@ -1,0 +1,331 @@
+diff --color -ruN a/langfuse_openai_proxy/api/anthropic_routes.py b/langfuse_openai_proxy/api/anthropic_routes.py
+--- a/langfuse_openai_proxy/api/anthropic_routes.py	2026-12-03 12:29:39
++++ b/langfuse_openai_proxy/api/anthropic_routes.py	2026-12-03 12:29:39
+@@ -29,7 +29,12 @@
+     openai_to_anthropic_response,
+     openai_to_anthropic_stream,
+ )
+-from ..domain.models import ChatRequest, Credentials, parse_combined_credentials
++from ..domain.models import (
++    ChatRequest,
++    Credentials,
++    parse_combined_credentials,
++    sanitize_attribution,
++)
+ from ..domain.services import TracingService
+ from ..infrastructure.config import Settings
+ from ..infrastructure.langfuse_client import create_langfuse_client
+@@ -356,6 +361,10 @@
+     request: Request,
+     authorization: str | None = Header(None),
+     x_api_key: str | None = Header(None, alias="x-api-key"),
++    x_trace_name: str | None = Header(None, alias="X-Langfuse-Trace-Name"),
++    x_session_id: str | None = Header(None, alias="X-Langfuse-Session-Id"),
++    x_user_id: str | None = Header(None, alias="X-Langfuse-User-Id"),
++    x_tags: str | None = Header(None, alias="X-Langfuse-Tags"),
+     settings: Settings = Depends(get_settings),
+ ):
+     """Translate an Anthropic /v1/messages call to OpenAI and back."""
+@@ -367,6 +376,10 @@
+     requested_model = body.get("model", "")
+     physical_model = _resolve_physical_model(requested_model, settings)
+ 
++    attribution = sanitize_attribution(
++        trace_name=x_trace_name, session_id=x_session_id, user_id=x_user_id, tags=x_tags
++    )
++
+     openai_req = anthropic_to_openai(body)
+     # Re-pin model to the physical upstream name (anthropic_to_openai forwards
+     # whatever the client sent, which is the Anthropic alias, not the Ollama name).
+@@ -446,6 +459,7 @@
+                 apply_max_tokens_floor=False,
+                 guard_from_first_token=guard_from_first_token,
+                 acquired_slot=slot,
++                attribution=attribution,
+             )
+             chunk_iter = _gen_openai_chunks(openai_sse)
+             translator = openai_to_anthropic_stream(
+@@ -525,7 +539,7 @@
+ 
+     openai_resp = await service.chat_completion(
+         credentials, chat_request, host,
+-        apply_max_tokens_floor=False, acquired_slot=slot,
++        apply_max_tokens_floor=False, acquired_slot=slot, attribution=attribution,
+     )
+     anthro_resp = openai_to_anthropic_response(openai_resp, original_model=original_model)
+     return JSONResponse(content=anthro_resp)
+diff --color -ruN a/langfuse_openai_proxy/domain/anthropic_translator.py b/langfuse_openai_proxy/domain/anthropic_translator.py
+--- a/langfuse_openai_proxy/domain/anthropic_translator.py	2026-12-03 12:29:39
++++ b/langfuse_openai_proxy/domain/anthropic_translator.py	2026-12-03 12:29:39
+@@ -10,10 +10,48 @@
+ 
+ import asyncio
+ import json
++import logging
+ import time
+ from collections.abc import AsyncIterator
+ from typing import Any
+ 
++logger = logging.getLogger(__name__)
++
++
++def split_tool_args(raw: str) -> list[str]:
++    """Split tool-call arguments into one JSON object string per tool call.
++
++    Small models sometimes emit two calls as one concatenated argument string
++    (`{"a":1}{"b":2}`), which Claude Code rejects as unparseable. Returns the
++    top-level JSON objects as their original text slices. Anything else
++    (empty, a single object, invalid JSON, non-object values) comes back as
++    `[raw]` unchanged so the existing behavior and Claude Code's own validation
++    still apply.
++    """
++    if not raw or not raw.strip():
++        return [raw]
++    dec = json.JSONDecoder()
++    out: list[str] = []
++    i, n = 0, len(raw)
++    while i < n:
++        while i < n and raw[i].isspace():
++            i += 1
++        if i >= n:
++            break
++        try:
++            obj, j = dec.raw_decode(raw, i)
++        except json.JSONDecodeError:
++            return [raw]
++        if not isinstance(obj, dict):
++            return [raw]
++        out.append(raw[i:j])
++        i = j
++    if len(out) <= 1:
++        return [raw]
++    logger.warning("[shim] split %d concatenated tool calls", len(out))
++    return out
++
++
+ # ---------------------------------------------------------------------------
+ # SSE helpers
+ # ---------------------------------------------------------------------------
+@@ -274,18 +312,24 @@
+ 
+     for tc in message.get("tool_calls") or []:
+         fn = tc.get("function") or {}
+-        try:
+-            tool_input = json.loads(fn.get("arguments", "{}"))
+-        except json.JSONDecodeError:
+-            tool_input = {"_raw": fn.get("arguments", "")}
+-        content_blocks.append(
+-            {
+-                "type": "tool_use",
+-                "id": tc.get("id", _toolu_id(len(content_blocks))),
+-                "name": fn.get("name", ""),
+-                "input": tool_input,
+-            }
+-        )
++        raw_args = fn.get("arguments", "{}")
++        if not isinstance(raw_args, str):
++            raw_args = json.dumps(raw_args)
++        for k, part in enumerate(split_tool_args(raw_args)):
++            try:
++                tool_input = json.loads(part)
++            except json.JSONDecodeError:
++                tool_input = {"_raw": part}
++            tool_id = tc.get("id", _toolu_id(len(content_blocks)))
++            content_blocks.append(
++                {
++                    "type": "tool_use",
++                    # Split calls need distinct ids.
++                    "id": tool_id if k == 0 else f"{tool_id}_{k}",
++                    "name": fn.get("name", ""),
++                    "input": tool_input,
++                }
++            )
+ 
+     # Anthropic requires content to be a non-empty list. If the model returned
+     # no content and no tool calls, emit a single short "(no output)" text block
+@@ -627,18 +671,9 @@
+             args_chunk = (tc_delta.get("function") or {}).get("arguments", "") or ""
+             buf["full_args"] += args_chunk
+             new_slice = args_chunk  # OpenAI sends the delta, not cumulative
+-            if new_slice:
+-                events.append(
+-                    _sse(
+-                        "content_block_delta",
+-                        {
+-                            "type": "content_block_delta",
+-                            "index": idx,
+-                            "delta": {"type": "input_json_delta", "partial_json": new_slice},
+-                        },
+-                    )
+-                )
+-                buf["emitted_len"] += len(new_slice)
++            # Args are held back and sent at stream end (see the close loop) so
++            # concatenated calls can be split before Claude Code sees them.
++            buf["emitted_len"] += len(new_slice)
+ 
+         for evt in events:
+             yield evt
+@@ -670,9 +705,43 @@
+             )
+             state.output_chars += len("(no output)")
+ 
++    # Tool args were buffered: flush them now, splitting concatenated calls.
++    tool_by_block = {b["block_index"]: b for b in state.tool_buffers.values()}
++
+     # Close all open blocks in index order.
+     for idx in sorted(state.open_blocks.keys()):
+         blk = state.open_blocks[idx]
++        if blk["type"] == "tool_use" and not blk["closed"]:
++            buf = tool_by_block[idx]
++            for k, part in enumerate(split_tool_args(buf["full_args"])):
++                bidx = idx
++                if k > 0:
++                    bidx = state.next_index
++                    state.next_index += 1
++                    yield _sse(
++                        "content_block_start",
++                        {
++                            "type": "content_block_start",
++                            "index": bidx,
++                            "content_block": {
++                                "type": "tool_use",
++                                "id": f"{buf['id']}_{k}",
++                                "name": buf["name"],
++                                "input": {},
++                            },
++                        },
++                    )
++                if part:
++                    yield _sse(
++                        "content_block_delta",
++                        {
++                            "type": "content_block_delta",
++                            "index": bidx,
++                            "delta": {"type": "input_json_delta", "partial_json": part},
++                        },
++                    )
++                if k > 0:
++                    yield _sse("content_block_stop", {"type": "content_block_stop", "index": bidx})
+         if not blk["closed"]:
+             # Anthropic requires thinking blocks to receive a signature_delta
+             # before the stop so clients can persist provenance. We synthesize
+diff --color -ruN a/tests/test_anthropic_messages.py b/tests/test_anthropic_messages.py
+--- a/tests/test_anthropic_messages.py	2026-12-03 12:29:39
++++ b/tests/test_anthropic_messages.py	2026-12-03 12:29:39
+@@ -66,7 +66,9 @@
+         host: str,
+         apply_max_tokens_floor: bool = True,
+         acquired_slot: Any = None,
++        attribution: Any = None,
+     ) -> dict[str, Any]:
++        self.captured_attribution = attribution
+         self.captured_requests.append(request)
+         self.captured_apply_floor.append(apply_max_tokens_floor)
+         self.captured_slots.append(acquired_slot)
+@@ -146,7 +148,9 @@
+         *,
+         guard_from_first_token: bool = False,
+         acquired_slot: Any = None,
++        attribution: Any = None,
+     ) -> AsyncIterator[str]:
++        self.captured_attribution = attribution
+         self.captured_requests.append(request)
+         self.captured_apply_floor.append(apply_max_tokens_floor)
+         if self.behavior == "stream_error":
+@@ -1340,5 +1344,27 @@
+         body = resp.json()
+         assert body["content"] == [{"type": "text", "text": "(no output)"}]
+         assert body["stop_reason"] == "end_turn"
++    finally:
++        await client.aclose()
++
++
++@pytest.mark.asyncio
++async def test_messages_accepts_langfuse_attribution_headers(client_factory):
++    settings = _make_settings()
++    client, svc = client_factory(settings, behavior="text")
++    try:
++        resp = await client.post(
++            "/v1/messages",
++            headers={
++                "x-api-key": SECRET,
++                "content-type": "application/json",
++                "X-Langfuse-Session-Id": "sess-1",
++                "X-Langfuse-Trace-Name": "claude-code",
++            },
++            json=_msg_body(stream=False),
++        )
++        assert resp.status_code == 200
++        assert svc[0].captured_attribution.session_id == "sess-1"
++        assert svc[0].captured_attribution.trace_name == "claude-code"
+     finally:
+         await client.aclose()
+diff --color -ruN a/tests/test_tool_call_repair.py b/tests/test_tool_call_repair.py
+--- a/tests/test_tool_call_repair.py	1970-01-01 01:00:00
++++ b/tests/test_tool_call_repair.py	2026-12-03 12:29:39
+@@ -0,0 +1,65 @@
++"""Repair of concatenated tool calls (`{...}{...}`) from small models."""
++import json
++
++import pytest
++
++from langfuse_openai_proxy.domain.anthropic_translator import (
++    openai_to_anthropic_response,
++    openai_to_anthropic_stream,
++    split_tool_args,
++)
++
++A = '{"file_path":"/a"}'
++B = '{"file_path":"/b"}'
++
++
++class TestSplit:
++    def test_single_object_untouched(self):
++        assert split_tool_args(A) == [A]
++
++    def test_two_objects_split_verbatim(self):
++        assert split_tool_args(A + B) == [A, B]
++
++    def test_whitespace_between_objects(self):
++        assert split_tool_args(f"{A}\n {B} ") == [A, B]
++
++    @pytest.mark.parametrize("raw", ["", "  ", "{bad", A + "{bad", "[1][2]", "1 2"])
++    def test_unrepairable_passes_through(self, raw):
++        assert split_tool_args(raw) == [raw]
++
++
++def test_non_stream_splits_into_two_tool_use_blocks():
++    resp = {"choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [
++        {"id": "toolu_1", "function": {"name": "Read", "arguments": A + B}}]}}]}
++    blocks = openai_to_anthropic_response(resp, "m")["content"]
++    assert [b["name"] for b in blocks] == ["Read", "Read"]
++    assert [b["input"] for b in blocks] == [json.loads(A), json.loads(B)]
++    assert len({b["id"] for b in blocks}) == 2
++
++
++@pytest.mark.asyncio
++async def test_stream_splits_into_two_tool_use_blocks():
++    async def chunks():
++        yield {"choices": [{"delta": {"tool_calls": [
++            {"index": 0, "id": "toolu_1", "function": {"name": "Read", "arguments": A}}]}}]}
++        yield {"choices": [{"delta": {"tool_calls": [
++            {"index": 0, "function": {"arguments": B}}]}, "finish_reason": "tool_calls"}]}
++
++    events = []
++    async for evt in openai_to_anthropic_stream(chunks(), "m", "msg_1"):
++        if not evt:
++            continue
++        name, data = evt.strip().split("\n", 1)
++        events.append((name[7:], json.loads(data[6:])))
++
++    starts = [e for n, e in events if n == "content_block_start"]
++    assert [s["content_block"]["name"] for s in starts] == ["Read", "Read"]
++    assert len({s["content_block"]["id"] for s in starts}) == 2
++    args: dict[int, str] = {}
++    for n, e in events:
++        if n == "content_block_delta" and e["delta"]["type"] == "input_json_delta":
++            args[e["index"]] = args.get(e["index"], "") + e["delta"]["partial_json"]
++    assert [json.loads(args[s["index"]]) for s in starts] == [json.loads(A), json.loads(B)]
++    stops = sorted(e["index"] for n, e in events if n == "content_block_stop")
++    assert stops == sorted(s["index"] for s in starts)
++    assert [e for n, e in events if n == "message_delta"][0]["delta"]["stop_reason"] == "tool_use"
