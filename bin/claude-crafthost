@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# claude-local [profilo] [argomenti di claude...]
-# Un launcher, tanti profili in profiles/. Senza nome parte crafthost,
-# così il comando che esisteva già non cambia. claude-mac è "claude-local mac".
+# claude-crafthost [profilo] [argomenti di claude...]
+# Un launcher, tanti profili in profiles/. Senza nome parte crafthost.
+# claude-mac è "claude-crafthost mac".
 # Standalone, non funzione zsh: gli env si perdono nel wrap tmux di claude()
 # (2026-11-24).
 set -euo pipefail
@@ -15,8 +15,8 @@ done
 ROOT="$(cd "$(dirname "$SOURCE")/.." && pwd)"
 
 usage() {
-  echo "uso: claude-local [profilo] [argomenti di claude...]" >&2
-  echo "     claude-local --list" >&2
+  echo "uso: claude-crafthost [profilo] [argomenti di claude...]" >&2
+  echo "     claude-crafthost --list" >&2
   echo "profili: $(ls "$ROOT/profiles" | tr '\n' ' ')" >&2
   exit 2
 }
@@ -33,6 +33,8 @@ if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
 elif [ -f "$HOME/.config/claude-local/default" ]; then
   PROFILE=$(tr -d '[:space:]' < "$HOME/.config/claude-local/default")
 fi
+# shellcheck disable=SC1091
+source "$ROOT/lib/tmux-agent.sh"
 [ -f "$ROOT/profiles/$PROFILE" ] || usage
 # shellcheck disable=SC1090
 source "$ROOT/profiles/$PROFILE"
@@ -41,18 +43,20 @@ source "$ROOT/profiles/$PROFILE"
 if [ "${1:-}" = "--check" ]; then
   echo "profile=$PROFILE cfg=$HOME/.claude-$CFG_NAME session=$SESSION"
   echo "base=$BASE_URL auth=${AUTH%%:*} opus=$OPUS sonnet=$SONNET haiku=$HAIKU"
-  echo "light=${LIGHT:-} simple=${SIMPLE:-} aliases=${ALIASES:-}"
+  echo "light=${LIGHT:-} simple=${SIMPLE:-} aliases=${ALIASES:-} glm_plugins=${KEEP_GLM_PLUGINS:-}"
+  echo "subagent=${SUBAGENT:-} max_output=${MAX_OUTPUT:-} compact_window=${COMPACT_WINDOW:-}"
   exit 0
 fi
 
 ensure_alias() {
-  local name="$1" base="$2" ctx="$3"
+  local name="$1" base="$2" ctx="$3" mf
   ollama show "$name" >/dev/null 2>&1 && return 0
   ollama show "$base" >/dev/null 2>&1 || { echo "manca $base: ollama pull $base" >&2; exit 1; }
-  ollama create "$name" -f - <<EOF
-FROM $base
-PARAMETER num_ctx $ctx
-EOF
+  # Ollama 0.40 ignora -f - e cerca i pesi nella cwd.
+  mf=$(mktemp)
+  printf 'FROM %s\nPARAMETER num_ctx %s\n' "$base" "$ctx" >"$mf"
+  ollama create "$name" -f "$mf"
+  rm -f "$mf"
 }
 for spec in ${ALIASES:-}; do
   IFS='|' read -r name base ctx <<<"$spec"
@@ -63,9 +67,9 @@ BIN="$HOME/.local/bin/claude"
 CFG="$HOME/.claude-$CFG_NAME"
 mkdir -p "$CFG"
 
-python3 - "$CFG" "${MODEL:-haiku}" <<'PY' || exit 1
+python3 - "$CFG" "${MODEL:-haiku}" "${KEEP_GLM_PLUGINS:-0}" <<'PY' || exit 1
 import json, os, sys
-cfg, want = sys.argv[1], sys.argv[2]
+cfg, want, keep_glm = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 main = os.path.expanduser("~/.claude")
 # Un id fuori da questi (deepseek-r1-32b, opus[1m]) sostituisce il menu
 # Opus/Sonnet/Haiku con quel nome. Il profilo principale della macchina
@@ -81,8 +85,12 @@ for name in ("settings.json", "settings.local.json"):
     d = json.load(open(src))
     if "env" in d:
         d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
-    if "enabledPlugins" in d:
+    if "enabledPlugins" in d and not keep_glm:
         d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
+    if keep_glm:
+        d.setdefault("enabledPlugins", {})
+        for plug in ("glm-plan-bug@zai-coding-plugins", "glm-plan-usage@zai-coding-plugins"):
+            d["enabledPlugins"][plug] = True
     saved = json.load(open(dst)).get("model") if os.path.exists(dst) else None
     if saved in ALIASES:
         d["model"] = saved
@@ -92,12 +100,14 @@ for name in ("settings.json", "settings.local.json"):
         d.pop("model", None)
     d["skillListingBudgetFraction"] = 0.03
     write(dst, d, os.stat(src).st_mode & 0o777)
+# Il file di stato nasce vuoto al primo avvio e Claude non ci copia i
+# server. Scriverli prima, anche se il file non c'è ancora.
 mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
 state = os.path.join(cfg, ".claude.json")
-if os.path.exists(state):
-    d = json.load(open(state))
-    if d.get("mcpServers") != mcp:
-        d["mcpServers"] = mcp; write(state, d, 0o600)
+d = json.load(open(state)) if os.path.exists(state) else {}
+if d.get("mcpServers") != mcp:
+    d["mcpServers"] = mcp
+    write(state, d, 0o600)
 PY
 
 for d in CLAUDE.md skills plugins; do
@@ -120,6 +130,16 @@ simple=""
 [ "${SIMPLE:-}" = 1 ] && simple=" CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1"
 clear_key=""
 [ "${CLEAR_API_KEY:-}" = 1 ] && clear_key=" ANTHROPIC_API_KEY="
+glm_env=""
+[ -n "${SUBAGENT:-}" ] && glm_env="$glm_env CLAUDE_CODE_SUBAGENT_MODEL=$(printf %q "$SUBAGENT")"
+[ -n "${MAX_OUTPUT:-}" ] && glm_env="$glm_env CLAUDE_CODE_MAX_OUTPUT_TOKENS=$(printf %q "$MAX_OUTPUT")"
+[ -n "${COMPACT_WINDOW:-}" ] && glm_env="$glm_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=$(printf %q "$COMPACT_WINDOW")"
+# Quota Z.AI solo sul profilo GLM. Sugli altri la statusline non deve
+# chiamare open.bigmodel.cn.
+hud_usage=1
+case "$BASE_URL" in
+  *z.ai*|*bigmodel*) hud_usage= ;;
+esac
 
 case "$AUTH" in
   keychain:*)
@@ -144,23 +164,7 @@ cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
   ANTHROPIC_DEFAULT_OPUS_MODEL=$(printf %q "$OPUS") \
   ANTHROPIC_DEFAULT_SONNET_MODEL=$(printf %q "$SONNET") \
   ANTHROPIC_DEFAULT_HAIKU_MODEL=$(printf %q "$HAIKU") \
-  GLM_HUD_NO_USAGE=1$simple$clear_key \
+  ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env \
   $(printf %q "$BIN")$args"
 
-BASE="$SESSION-$(basename "$PWD")"
-if [ -n "${TMUX:-}" ]; then
-  # An existing session takes the attach path. There -d detaches other
-  # clients, and attaching from inside tmux stops with
-  # "sessions should be nested with care". Switching to the session we
-  # are already in does not start anything, so open a window instead.
-  if ! tmux has-session -t "$BASE" 2>/dev/null; then
-    tmux new -d -s "$BASE" -c "$PWD" "$cmd"
-    tmux switch-client -t "$BASE"
-  elif [ "$(tmux display-message -p '#{session_name}')" = "$BASE" ]; then
-    tmux new-window -c "$PWD" "$cmd"
-  else
-    tmux switch-client -t "$BASE"
-  fi
-else
-  tmux new -A -s "$BASE" -c "$PWD" "$cmd"
-fi
+tmux_agent "$SESSION" "$cmd"

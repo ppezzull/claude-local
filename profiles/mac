@@ -1,5 +1,6 @@
-# Ollama su questo Mac (M5, 32 GB). Opus pensa sempre. Le finestre sono
-# quelle che stanno in memoria, non il cartellino del modello.
+# Ollama su questo Mac (M5, 32 GB).
+# Un solo modello: Qwen3.5 9B MLX. I tre slot sono lo stesso, cosi' un
+# cambio di slot non scarica il runner. Finestra 64k.
 CFG_NAME=mac
 SESSION=a-mac
 BASE_URL=http://localhost:11434
@@ -8,4 +9,4 @@ CLEAR_API_KEY=1
 OPUS=mac-opus
 SONNET=mac-sonnet
 HAIKU=mac-haiku
-ALIASES='mac-opus|glm-4.7-flash|65536 mac-sonnet|gemma4:26b|131072 mac-haiku|gemma4:12b|262144'
+ALIASES='mac-opus|qwen3.5:9b-mlx|65536 mac-sonnet|qwen3.5:9b-mlx|65536 mac-haiku|qwen3.5:9b-mlx|65536'

@@ -1,16 +1,16 @@
-# claude-local
+# claude-crafthost
 
-One Claude Code launcher, one file per profile. `claude-local` with no name
-starts the crafthost profile. `claude-mac` is `claude-local mac`.
+One Claude Code launcher, one file per profile. `claude-crafthost` with no name
+starts the crafthost profile. `claude-mac` is `claude-crafthost mac`.
 
 ```bash
-claude-local --list
-claude-local --check mac
-claude-local mac
+claude-crafthost --list
+claude-crafthost --check mac
+claude-crafthost mac
 ```
 
 A profile is a shell file in `profiles/`. Copy `profiles/mac` and change the
-models. `claude-local <name>` picks it up. Nothing else to register.
+models. `claude-crafthost <name>` picks it up. Nothing else to register.
 
 | Field | Meaning |
 |---|---|
@@ -24,6 +24,11 @@ models. `claude-local <name>` picks it up. Nothing else to register.
 | `SIMPLE` | `1` sets the short system prompt. Same reason. |
 | `CLEAR_API_KEY` | `1` for a local Ollama endpoint, so the main profile's key does not win. |
 
+One agent per tmux session: `lib/tmux-agent.sh` is the single place that names
+sessions (`<prefix>-<dir>`, then `-2`, `-3` when a client is attached). Plain
+`claude` is `bin/claude-main`, called by the `claude()` function in `~/.zshrc`;
+the profile launchers use the same library.
+
 Installed copies are symlinks to `bin/`. Edit a profile here and the next
 launch uses it.
 
@@ -31,4 +36,4 @@ launch uses it.
 `crafthost`. Only the URL changes: `127.0.0.1:8000` on crafthost,
 `100.114.143.23:8000` from nebula. A machine whose
 `~/.config/claude-local/default` names a profile uses that profile when
-`claude-local` is started with no name.
+`claude-crafthost` is started with no name.

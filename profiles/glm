@@ -1,0 +1,15 @@
+# GLM Coding Plan (Z.AI), la config che prima stava in ~/.claude.
+# Il token sta nel portachiavi, servizio claude-glm. Mai il valore qui.
+# claude senza nome resta Anthropic.
+CFG_NAME=glm
+SESSION=a-glm
+BASE_URL=https://api.z.ai/api/anthropic
+AUTH=keychain:claude-glm
+OPUS='glm-5.4[1m]'
+SONNET='glm-5.3[1m]'
+HAIKU=glm-5.3-flash
+SUBAGENT=glm-5.3-flash
+MAX_OUTPUT=128000
+COMPACT_WINDOW=1000000
+KEEP_GLM_PLUGINS=1
+MODEL=opus
