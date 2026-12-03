@@ -10,3 +10,6 @@ OPUS=mac-opus
 SONNET=mac-sonnet
 HAIKU=mac-haiku
 ALIASES='mac-opus|qwen3.5:9b-mlx|65536 mac-sonnet|qwen3.5:9b-mlx|65536 mac-haiku|qwen3.5:9b-mlx|65536'
+# Solo roma come MCP: via edits e i plugin che portano un loro MCP.
+DROP_MCP=edits
+DROP_PLUGINS='atlassian context7 ecc forge-skills playwright'

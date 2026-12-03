@@ -67,9 +67,10 @@ BIN="$HOME/.local/bin/claude"
 CFG="$HOME/.claude-$CFG_NAME"
 mkdir -p "$CFG"
 
-python3 - "$CFG" "${MODEL:-haiku}" "${KEEP_GLM_PLUGINS:-0}" <<'PY' || exit 1
+python3 - "$CFG" "${MODEL:-haiku}" "${KEEP_GLM_PLUGINS:-0}" "${DROP_MCP:-}" "${DROP_PLUGINS:-}" <<'PY' || exit 1
 import json, os, sys
 cfg, want, keep_glm = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+drop_mcp, drop_plugins = sys.argv[4].split(), sys.argv[5].split()
 main = os.path.expanduser("~/.claude")
 # Un id fuori da questi (deepseek-r1-32b, opus[1m]) sostituisce il menu
 # Opus/Sonnet/Haiku con quel nome. Il profilo principale della macchina
@@ -87,6 +88,8 @@ for name in ("settings.json", "settings.local.json"):
         d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
     if "enabledPlugins" in d and not keep_glm:
         d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
+    if "enabledPlugins" in d and drop_plugins:
+        d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if k.split("@")[0] not in drop_plugins}
     if keep_glm:
         d.setdefault("enabledPlugins", {})
         for plug in ("glm-plan-bug@zai-coding-plugins", "glm-plan-usage@zai-coding-plugins"):
@@ -102,7 +105,7 @@ for name in ("settings.json", "settings.local.json"):
     write(dst, d, os.stat(src).st_mode & 0o777)
 # Il file di stato nasce vuoto al primo avvio e Claude non ci copia i
 # server. Scriverli prima, anche se il file non c'è ancora.
-mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
+mcp = {k: v for k, v in json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {}).items() if k not in drop_mcp}
 state = os.path.join(cfg, ".claude.json")
 d = json.load(open(state)) if os.path.exists(state) else {}
 if d.get("mcpServers") != mcp:
@@ -167,4 +170,16 @@ cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
   ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env \
   $(printf %q "$BIN")$args"
 
-tmux_agent "$SESSION" "$cmd"
+# -p is one task that must exit. tmux would attach a session and Roma would
+# wait on a window nobody is watching.
+headless=0
+for a in "$@"; do
+  case "$a" in
+    -p|--print) headless=1 ;;
+  esac
+done
+if [ "$headless" = 1 ]; then
+  eval "$cmd"
+else
+  tmux_agent "$SESSION" "$cmd"
+fi
