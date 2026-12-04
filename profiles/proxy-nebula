@@ -9,6 +9,6 @@ OPUS=claude-opus-4-5
 SONNET=claude-sonnet-4-5
 HAIKU=claude-haiku-4-5
 MODEL=haiku
-LIGHT=Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents
+LIGHT=Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents
 SIMPLE=1
 CLAUDE_MD=local.md

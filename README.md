@@ -20,8 +20,8 @@ models. `claude-crafthost <name>` picks it up. Nothing else to register.
 | `AUTH` | `ollama`, `keychain:<service>`, or `file:<path>`. The token is never in the file. |
 | `OPUS` `SONNET` `HAIKU` | Model ids for the three Claude slots. |
 | `ALIASES` | Optional Ollama aliases: `name\|base\|num_ctx`, space-separated. |
-| `LIGHT` | Comma-separated tools to drop. The crafthost 14B models need this. |
-| `SIMPLE` | `1` sets the short system prompt. Same reason. |
+| `LIGHT` | Comma-separated tools to drop. Agent stays on: the Qwen 3.5 lanes handle subagents. |
+| `SIMPLE` | `1` sets the short system prompt for the local lanes. |
 | `CLEAR_API_KEY` | `1` for a local Ollama endpoint, so the main profile's key does not win. |
 
 One agent per tmux session: `lib/tmux-agent.sh` is the single place that names
