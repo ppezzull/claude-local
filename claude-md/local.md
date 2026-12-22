@@ -19,3 +19,8 @@ Rispondi nella lingua dell'utente (italiano o inglese). Sii breve.
 ## Modifiche al codice
 - Tocca solo cio' che il task richiede, nello stile del progetto. Codice morto non correlato: segnalalo, non cancellarlo.
 - Dopo una modifica, esegui il test o il comando che la verifica.
+
+## Il task ha gia' la spec
+- Il task dice dove lavorare, quali file cambiare, che test scrivere e che comandi eseguire. Seguilo nell'ordine. Non esplorare: apri solo i file che nomina.
+- Lavora solo dentro il percorso che il task nomina. Se ne nomina piu' di uno, o nessuno, fermati e scrivilo nella chat: non scegliere tu.
+- Se manca qualcosa (un file, un passo che non torna), fermati e scrivi nella chat cosa manca. Non inventare una soluzione tua.
