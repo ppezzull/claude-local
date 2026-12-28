@@ -40,6 +40,13 @@ source "$ROOT/lib/tmux-agent.sh"
 source "$ROOT/profiles/$PROFILE"
 : "${CFG_NAME:?}" "${SESSION:?}" "${BASE_URL:?}" "${AUTH:?}" "${OPUS:?}" "${SONNET:?}" "${HAIKU:?}"
 
+is_oralpro_sheets() {
+  case "$PROFILE" in
+    oralpro-sheets-worker|oralpro-sheets-worker-mac) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if [ "${1:-}" = "--check" ]; then
   echo "profile=$PROFILE cfg=$HOME/.claude-$CFG_NAME session=$SESSION"
   echo "base=$BASE_URL auth=${AUTH%%:*} opus=$OPUS sonnet=$SONNET haiku=$HAIKU"
@@ -58,6 +65,33 @@ ensure_alias() {
   ollama create "$name" -f "$mf"
   rm -f "$mf"
 }
+
+# AUTH=ollama: il demone locale serve i modelli. Se l'app Ollama (menubar) non
+# e' partita o e' caduta, il CLI muore prima di scrivere qualunque output
+# (28 dic 2026, ORAL-21: run morta in 7 s, exit 4, zero log). Il launcher
+# accende il demone da solo, come ensure_alias fa per i modelli.
+ensure_ollama() {
+  curl -s --max-time 3 http://localhost:11434/api/version >/dev/null 2>&1 && return 0
+  echo "ollama: demone giu', lo avvio" >&2
+  if command -v open >/dev/null 2>&1 && open -ga Ollama 2>/dev/null; then
+    :
+  else
+    nohup ollama serve >/dev/null 2>&1 &
+    disown
+  fi
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    sleep 2
+    curl -s --max-time 3 http://localhost:11434/api/version >/dev/null 2>&1 && {
+      echo "ollama: up dopo $((i * 2)) s" >&2
+      return 0
+    }
+  done
+  echo "ollama: non risponde dopo 30 s, proseguo comunque" >&2
+}
+if [ "${AUTH:-}" = "ollama" ]; then
+  ensure_ollama
+fi
 for spec in ${ALIASES:-}; do
   IFS='|' read -r name base ctx <<<"$spec"
   ensure_alias "$name" "$base" "$ctx"
@@ -113,6 +147,14 @@ if d.get("mcpServers") != mcp:
     write(state, d, 0o600)
 PY
 
+# Il launcher ricopia settings da ~/.claude a ogni avvio: il guard del
+# worker va reinserito dopo quella copia.
+if is_oralpro_sheets; then
+  python3 "$ROOT/bin/oralpro-sheets-worker-install-hook.py" "$CFG/settings.json" "$CFG/settings.local.json"
+  # GLM_HUD_NO_USAGE va disattivato di proposito? No: resta attivo (non-GLM);
+  # le scelte HUD extra arrivano da HUD_ENV nel profilo.
+fi
+
 # Un 9B si perde con il CLAUDE.md globale (~2k token): i profili locali ne
 # puntano uno ridotto.
 [ -n "${CLAUDE_MD:-}" ] && ln -sfn "$ROOT/claude-md/$CLAUDE_MD" "$CFG/CLAUDE.md"
@@ -125,7 +167,21 @@ if [ ! -e "$CFG.json" ] && [ ! -L "$CFG.json" ]; then
   ln -s "$CFG/.claude.json" "$CFG.json"
 fi
 
-if [ "$PWD" = "$HOME" ]; then
+# Bridge Roma: cwd del processo puo' essere illeggibile (getcwd EPERM). Export
+# PWD da solo non basta: Claude Code chiama getcwd sul fd del processo.
+CLAUDE_WORKDIR="${ROMA_FOLDER:-}"
+if is_oralpro_sheets; then
+  CLAUDE_WORKDIR="${CLAUDE_WORKDIR:-/Users/ppezz/Desktop/OralPro}"
+fi
+if [ -n "$CLAUDE_WORKDIR" ] && [ -d "$CLAUDE_WORKDIR" ]; then
+  cd "$CLAUDE_WORKDIR"
+  export PWD="$(pwd -P)"
+elif [ -z "${PWD-}" ] || ! pwd -P >/dev/null 2>&1; then
+  cd "${HOME}" 2>/dev/null || cd /
+  export PWD="$(pwd -P 2>/dev/null || echo "$HOME")"
+fi
+
+if [ "$PWD" = "$HOME" ] && ! is_oralpro_sheets; then
   mkdir -p "$CFG/workspace"
   cd "$CFG/workspace"
 fi
@@ -140,6 +196,10 @@ glm_env=""
 [ -n "${SUBAGENT:-}" ] && glm_env="$glm_env CLAUDE_CODE_SUBAGENT_MODEL=$(printf %q "$SUBAGENT")"
 [ -n "${MAX_OUTPUT:-}" ] && glm_env="$glm_env CLAUDE_CODE_MAX_OUTPUT_TOKENS=$(printf %q "$MAX_OUTPUT")"
 [ -n "${COMPACT_WINDOW:-}" ] && glm_env="$glm_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=$(printf %q "$COMPACT_WINDOW")"
+[ -n "${MAX_CONTEXT:-}" ] && glm_env="$glm_env CLAUDE_CODE_MAX_CONTEXT_TOKENS=$(printf %q "$MAX_CONTEXT")"
+# HUD extra dal profilo (es. worker: solo seg Cloud CraftOS, stile Cloud CraftOS).
+hud_env=""
+[ -n "${HUD_ENV:-}" ] && hud_env=" $(printf %q "$HUD_ENV")"
 # Quota Z.AI solo sul profilo GLM. Sugli altri la statusline non deve
 # chiamare open.bigmodel.cn.
 hud_usage=1
@@ -179,19 +239,36 @@ cmd="${auth_prefix}exec env CLAUDE_CONFIG_DIR=$(printf %q "$CFG") \
   ANTHROPIC_DEFAULT_OPUS_MODEL=$(printf %q "$OPUS") \
   ANTHROPIC_DEFAULT_SONNET_MODEL=$(printf %q "$SONNET") \
   ANTHROPIC_DEFAULT_HAIKU_MODEL=$(printf %q "$HAIKU") \
-  ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env$trace_env \
+  ${hud_usage:+GLM_HUD_NO_USAGE=1}$simple$clear_key$glm_env$hud_env$trace_env \
   $(printf %q "$BIN")$args"
 
 # -p is one task that must exit. tmux would attach a session and Roma would
 # wait on a window nobody is watching.
+# ALLOW_TOOLS (dal profilo): allowlist passata a -p, che altrimenti chiede
+# approvazione per ogni Bash e in headless nessuno risponde. Il settings del
+# profilo non basta: una sessione puo' riscriverlo.
 headless=0
 for a in "$@"; do
   case "$a" in
     -p|--print) headless=1 ;;
   esac
 done
+allow_args=""
+if [ "$headless" = 1 ] && [ -n "${ALLOW_TOOLS:-}" ]; then
+  allow_args=" --allowedTools $(printf %q "$ALLOW_TOOLS")"
+fi
+if [ "$headless" = 1 ] && [ -n "${HEADLESS_FLAGS:-}" ]; then
+  allow_args="$allow_args $HEADLESS_FLAGS"
+fi
 if [ "$headless" = 1 ]; then
-  eval "$cmd"
+  _launch_dir="${CLAUDE_WORKDIR:-${ROMA_FOLDER:-}}"
+  if is_oralpro_sheets; then
+    _launch_dir="${_launch_dir:-/Users/ppezz/Desktop/OralPro}"
+  fi
+  if [ -z "$_launch_dir" ] || [ ! -d "$_launch_dir" ]; then
+    _launch_dir="$HOME"
+  fi
+  eval "cd $(printf %q "$_launch_dir") && pwd -P >/dev/null && ls -d . >/dev/null && $cmd$allow_args"
 else
-  tmux_agent "$SESSION" "$cmd"
+  tmux_agent "$SESSION" "$cmd$allow_args"
 fi

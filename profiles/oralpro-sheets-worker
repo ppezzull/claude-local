@@ -1,0 +1,21 @@
+# Worker OralPro: esecutore sulle copie (lettura, diagnostica, scrittura se chiesta).
+CFG_NAME=oralpro-sheets-worker
+SESSION=a-oralpro-sheets
+BASE_URL=https://openai.craftshost.com
+AUTH=keychain:claude-local-proxy
+OPUS=claude-opus-4-5
+SONNET=claude-sonnet-4-5
+HAIKU=claude-haiku-4-5
+MODEL=sonnet
+SIMPLE=1
+DROP_MCP='edits telegram zread google-sheets'
+DROP_PLUGINS='atlassian context7 ecc forge-skills playwright auto-approve cctop claude-security commit-commands desktop-hud frontend-design instagram-agent interserver openzeppelin-skills pg ponytail roma security-guidance typescript-lsp warp'
+CLAUDE_MD=oralpro-sheets-worker.md
+# HUD come Cloud CraftOS: solo il seg Cloud CraftOS (GPU/VRAM), niente pot
+# Cursor Craftale/OnlyFive, niente usage Z.AI. LOCAL_HUD_SEAT=crafthost filtra
+# localHudSeats() sul solo seat crafthost (quota-shared.ts).
+HUD_ENV='GROK_HUD=0 LOCAL_HUD=1 LOCAL_HUD_SEAT=crafthost'
+# Headless (-p): allowlist + dontAsk, cosi' non chiede e non resta in attesa.
+ALLOW_TOOLS='Bash(sheets-fmt:*) Bash(oralpro-crm-unique:*) Bash(sheets-set:*) Bash(oralpro-fix-report:*) Bash(oralpro-acc-val:*) Bash(oralpro-roma-risultati:*) Bash(/Users/ppezz/.local/bin/sheets-fmt:*) Bash(/Users/ppezz/.local/bin/oralpro-crm-unique:*) Bash(/Users/ppezz/.local/bin/sheets-set:*) Bash(/Users/ppezz/.local/bin/oralpro-fix-report:*) Bash(/Users/ppezz/.local/bin/oralpro-acc-val:*) Bash(/Users/ppezz/.local/bin/oralpro-roma-risultati:*) mcp__roma-agent__*'
+HEADLESS_FLAGS='--permission-mode dontAsk --permission-prompts none'
+LIGHT=Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents,WebSearch,WebFetch,Task,TodoWrite,Skill,NotebookEdit,Write,Edit

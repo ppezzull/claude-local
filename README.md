@@ -9,6 +9,10 @@ claude-crafthost --check mac
 claude-crafthost mac
 ```
 
+`claude-oralpro-sheets-worker` — profilo `oralpro-sheets-worker`: esecutore sulle copie OralPro (lettura, diagnostica, scrittura se chiesta). Proxy crafthost.
+
+`claude-oralpro-sheets-worker-mac` — stesso worker, LLM Ollama locale (`qwen3.5:9b-mlx`, come `claude-mac`). Non sostituisce `oralpro-sheets-worker`.
+
 A profile is a shell file in `profiles/`. Copy `profiles/mac` and change the
 models. `claude-crafthost <name>` picks it up. Nothing else to register.
 
