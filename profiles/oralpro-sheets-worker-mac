@@ -1,0 +1,20 @@
+# Worker OralPro su Ollama di questo Mac (stesso modello di claude-mac).
+# Specchio di oralpro-sheets-worker: tool, guard, cwd OralPro, sola copie.
+CFG_NAME=oralpro-sheets-worker-mac
+SESSION=a-oralpro-sheets-mac
+BASE_URL=http://localhost:11434
+AUTH=ollama
+CLEAR_API_KEY=1
+OPUS=mac-opus
+SONNET=mac-sonnet
+HAIKU=mac-haiku
+ALIASES='mac-opus|qwen3.5:9b-mlx|65536 mac-sonnet|qwen3.5:9b-mlx|65536 mac-haiku|qwen3.5:9b-mlx|65536'
+MODEL=sonnet
+SIMPLE=1
+DROP_MCP='edits telegram zread google-sheets'
+DROP_PLUGINS='atlassian context7 ecc forge-skills playwright auto-approve cctop claude-security commit-commands desktop-hud frontend-design instagram-agent interserver openzeppelin-skills pg ponytail roma security-guidance typescript-lsp warp'
+CLAUDE_MD=oralpro-sheets-worker.md
+# Headless (-p): allowlist + dontAsk, cosi' non chiede e non resta in attesa.
+ALLOW_TOOLS='Bash(sheets-fmt:*) Bash(oralpro-crm-unique:*) Bash(sheets-set:*) Bash(oralpro-fix-report:*) Bash(oralpro-acc-val:*) Bash(oralpro-roma-risultati:*) Bash(/Users/ppezz/.local/bin/sheets-fmt:*) Bash(/Users/ppezz/.local/bin/oralpro-crm-unique:*) Bash(/Users/ppezz/.local/bin/sheets-set:*) Bash(/Users/ppezz/.local/bin/oralpro-fix-report:*) Bash(/Users/ppezz/.local/bin/oralpro-acc-val:*) Bash(/Users/ppezz/.local/bin/oralpro-roma-risultati:*) mcp__roma-agent__*'
+HEADLESS_FLAGS='--permission-mode dontAsk --permission-prompts none'
+LIGHT=Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents,WebSearch,WebFetch,Task,TodoWrite,Skill,NotebookEdit,Write,Edit

@@ -4,6 +4,11 @@
 # riattaccata. Unica fonte per claude, claude-mac, claude-glm, claude-crafthost.
 tmux_agent() {
   local base="$1-$(basename "$PWD")" cmd="$2" s n=2 i from to pid f lp shifted=0
+  # Il server tmux puo' nascere da un ambiente agente (NO_COLOR=1, FORCE_COLOR=0,
+  # TERM=dumb: tutti i pannelli ereditano) e il TUI di Claude esce tutto bianco
+  # mentre la statusline resta a colori. Scrubo nel comando del pannello: l'env
+  # del client non basta, la sessione copia quello del server.
+  cmd="unset NO_COLOR FORCE_COLOR CLICOLOR_DISABLE; $cmd"
   local bus="$HOME/.claude/data/inter-session"
   local nclients
   nclients() { tmux list-clients -t "=$1" 2>/dev/null | wc -l | tr -d ' '; }
